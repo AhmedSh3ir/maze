@@ -1,8 +1,19 @@
 """
-maze_bfs.py  --  Maze Escape: the game rules and the BFS enemy AI.
+maze_bfs.py  --  Maze Escape: the game rules and the hunters' pathfinding.
 
-The rules live here, away from any interface, so they can be imported and
-tested alone.
+The hunters find the shortest path to the player with Breadth-First Search
+(BFS). This file has no GUI code, so it can be imported and tested alone.
+
+Board characters
+    '#'  wall
+    '.'  floor
+    'P'  where the player starts
+    'E'  where a hunter starts
+    'C'  a coin the player must collect
+    'X'  the exit; it stays closed until every coin is collected
+
+Grid coordinates are (row, column) tuples, starting at (0, 0) in the top-left
+corner.
 """
 
 from collections import deque
@@ -16,9 +27,8 @@ ENEMY_START = "E"
 COIN = "C"
 EXIT = "X"
 
-# The four ways a piece can step. The order is fixed (up, down, left, right)
-# so the same maze always produces the same path. That makes the game
-# predictable and the tests repeatable.
+# Up, down, left, right. The order is fixed so the same maze always gives
+# the same path.
 DIRECTIONS = ((-1, 0), (1, 0), (0, -1), (0, 1))
 
 PLAYING = "playing"
@@ -26,10 +36,8 @@ WON = "won"
 LOST = "lost"
 
 # ------------------------------------------------------------------- mazes --
-# The mazes are written by hand as text, so there is no map-generation
-# algorithm in the project: only BFS is used as an algorithm.
-# Every row of a maze must have the same length.
 
+# Every row of a maze must have the same length.
 EASY_MAP = [
     "###############",
     "#P............#",
@@ -78,9 +86,7 @@ HARD_MAP = [
     "#######################",
 ]
 
-# Difficulty is honest: it changes the map (bigger maze, more hunters) and the
-# number of milliseconds each hunter waits between two steps. It does NOT
-# change the algorithm: every hunter on every level uses the same BFS.
+# Difficulty changes the map, the number of hunters and the hunters' speed.
 DIFFICULTIES = {
     "easy": {
         "name": "Easy",
@@ -102,26 +108,17 @@ DIFFICULTIES = {
     },
 }
 
-
 # --------------------------------------------------------------------- BFS --
 
-# The hunter uses BFS to find the shortest path from the hunter to the player.
 def bfs_shortest_path(start, goal, is_blocked):
     """Breadth-first search from `start` to `goal`.
 
-    `is_blocked(cell)` must return True for a cell the search may not enter.
+    `is_blocked(cell)` returns True for a cell the search may not enter.
+    Returns (path, explored): the path from start to goal (empty if the goal
+    cannot be reached) and how many cells were taken out of the queue.
 
-    Returns (path, explored):
-        path     - list of cells from start to goal, both included.
-                   Empty list if the goal cannot be reached.
-        explored - how many cells the search took out of the queue. It shows
-                   the cost of BFS: in the worst case it visits every cell of
-                   the maze once.
-
-    Why this gives the shortest path: the queue is FIFO, so cells leave it in
-    the order they were discovered, and cells are discovered in order of their
-    distance from the start (distance 0, then 1, then 2, ...). The first time
-    we reach the goal we therefore reached it by the fewest possible steps.
+    The queue is FIFO, so cells are visited in order of their distance from
+    the start. The first time we reach the goal, it is by the fewest steps.
     """
     if start == goal:
         return [start], 1
@@ -131,33 +128,31 @@ def bfs_shortest_path(start, goal, is_blocked):
     explored = 0
 
     while queue:
-        current = queue.popleft()   # FIFO: this is what makes it breadth-first
+        current = queue.popleft()
         explored += 1
 
         for d_row, d_col in DIRECTIONS:
             neighbour = (current[0] + d_row, current[1] + d_col)
             if neighbour in came_from:
-                continue            # already visited, skip it
+                continue
             if is_blocked(neighbour):
-                continue            # wall or closed door, skip it
-
+                continue
             came_from[neighbour] = current
             if neighbour == goal:
                 return _rebuild_path(came_from, goal), explored
-            queue.append(neighbour)  # add to the back of the queue
+            queue.append(neighbour)
 
-    return [], explored             # the queue is empty: no path exists
+    return [], explored
 
 
 def _rebuild_path(came_from, goal):
-    """Walk the 'came from' links backwards, then reverse to get start -> goal."""
+    """Follow the 'came from' links back to the start, then reverse."""
     path = [goal]
     cell = goal
     while came_from[cell] is not None:
         cell = came_from[cell]
         path.append(cell)
-    path.reverse()
-    return path
+    return path[::-1]
 
 
 # -------------------------------------------------------------------- game --
@@ -165,35 +160,35 @@ def _rebuild_path(came_from, goal):
 class MazeGame:
     """One game of Maze Escape.
 
-    The maze itself never changes while the game runs, so it is stored once
-    (as a set of wall cells, a set of coin cells, the exit cell, and the
-    starting positions). Only the moving pieces change: `player` and
-    `enemies`.
+    The maze never changes while the game runs, so it is stored once (walls,
+    coins, exit, starting positions). Only `player` and `enemies` move.
     """
 
     def __init__(self, difficulty="easy"):
         if difficulty not in DIFFICULTIES:
-            raise ValueError("unknown difficulty: %r" % (difficulty,))
+            print(f"Unknown difficulty {difficulty}. Using easy.")
+            difficulty = "easy"
 
         config = DIFFICULTIES[difficulty]
         rows = config["map"]
-
         self.difficulty = difficulty
         self.tick_ms = config["tick_ms"]
         self.height = len(rows)
         self.width = len(rows[0])
-
         self.walls = set()
         self.coin_cells = set()
         self.enemy_starts = []
         self.player_start = None
         self.exit_cell = None
 
-        for row_index, line in enumerate(rows):
+        for row_index in range(len(rows)):
+            line = rows[row_index]
             if len(line) != self.width:
-                raise ValueError("maze row %d has the wrong length" % row_index)
-            for col_index, char in enumerate(line):
+                print(f"maze row {row_index} has the wrong length")
+                return
+            for col_index in range(len(line)):
                 cell = (row_index, col_index)
+                char = line[col_index]
                 if char == WALL:
                     self.walls.add(cell)
                 elif char == PLAYER_START:
@@ -206,9 +201,11 @@ class MazeGame:
                     self.exit_cell = cell
 
         if self.player_start is None or self.exit_cell is None:
-            raise ValueError("the maze needs one 'P' and one 'X'")
+            print("the maze needs one 'P' and one 'X'")
+            return
         if not self.enemy_starts:
-            raise ValueError("the maze needs at least one 'E'")
+            print("the maze needs at least one 'E'")
+            return
 
         self.reset()
 
@@ -220,9 +217,9 @@ class MazeGame:
         self.enemies = list(self.enemy_starts)
         self.coins = set(self.coin_cells)
         self.status = PLAYING
-        self.steps = 0                 # how many steps the player has taken
-        self.ticks = 0                 # how many enemy turns have passed
-        self.cells_explored = 0        # cells the last BFS took out of the queue
+        self.steps = 0                 # steps the player has taken
+        self.ticks = 0                 # hunter turns that have passed
+        self.cells_explored = 0        # cells the last search took out of the queue
 
     # -- questions about the maze -----------------------------------------
 
@@ -240,7 +237,7 @@ class MazeGame:
         return not self.coins
 
     def can_player_enter(self, cell):
-        """A player may walk on any floor cell, and on the exit once it is open."""
+        """The player may walk on any floor cell, and on the exit once open."""
         if self.is_wall(cell):
             return False
         if cell == self.exit_cell and not self.exit_is_open():
@@ -248,7 +245,7 @@ class MazeGame:
         return True
 
     def can_enemy_enter(self, cell, other_enemies=()):
-        """A hunter walks like the player, but it may not stand on another hunter.
+        """A hunter walks like the player, but not on another hunter.
 
         The player's cell is allowed: that is how a hunter catches the player.
         """
@@ -261,35 +258,34 @@ class MazeGame:
         return True
 
     def legal_player_moves(self):
-        """The floor cells the player can step to right now (at most four)."""
+        """The cells the player can step to right now (at most four)."""
         return [cell for cell in self._neighbours(self.player)
                 if self.can_player_enter(cell)]
 
-    @staticmethod
-    def _neighbours(cell):
+    def _neighbours(self, cell):
         """The four cells around a cell, in the fixed DIRECTIONS order."""
         row, col = cell
         return [(row + d_row, col + d_col) for d_row, d_col in DIRECTIONS]
 
     def plan_for(self, index):
-        """The BFS search of hunter `index` towards the player: (path, explored).
+        """The path of hunter `index` towards the player: (path, explored).
 
-        The search is repeated from scratch every time it is asked for, because
-        the player moves between two turns. It is cheap: the maze is a few
-        hundred cells.
+        It is searched again every time, because the player moves between
+        two turns. The maze is small, so this is instant.
         """
         start = self.enemies[index]
-        others = {cell for other_index, cell in enumerate(self.enemies)
-                  if other_index != index}
+        others = set()
+        for other_index in range(len(self.enemies)):
+            if other_index != index:
+                others.add(self.enemies[other_index])
         return bfs_shortest_path(
             start,
             self.player,
-            lambda cell, blocked_cells=others: not self.can_enemy_enter(
-                cell, blocked_cells),
+            lambda cell: not self.can_enemy_enter(cell, others),
         )
 
     def plan_paths(self):
-        """What every hunter would do right now, as one path per hunter."""
+        """The path every hunter would take right now."""
         return [self.plan_for(index)[0] for index in range(len(self.enemies))]
 
     def nearest_enemy_distance(self):
@@ -302,40 +298,31 @@ class MazeGame:
     def move_player(self, d_row, d_col):
         """Try to move the player one cell. Returns True if the player moved.
 
-        A move is refused (returns False) when the target is a wall or the
-        exit is still locked.
+        A move is refused when the target is a wall or the exit is locked.
         """
         if self.status != PLAYING:
             return False
-
         target = (self.player[0] + d_row, self.player[1] + d_col)
         if not self.can_player_enter(target):
             return False
-
         self.player = target
         self.steps += 1
-        self.coins.discard(target)     # pick up a coin if there is one here
+        self.coins = set(cell for cell in self.coins if cell != target)
         self._check_end()
         return True
 
     # -- the hunters' turn -------------------------------------------------
 
     def tick(self):
-        """One enemy turn: every hunter takes ONE step along its BFS path.
-
-        The path is recomputed from scratch every turn, because the player has
-        moved since the last turn. BFS is cheap here: the whole maze is a few
-        hundred cells, so one search per hunter per turn is instant.
-        """
+        """One hunter turn: every hunter takes ONE step along its path."""
         if self.status != PLAYING:
             return
-
         self.ticks += 1
         for index in range(len(self.enemies)):
             path, explored = self.plan_for(index)
             self.cells_explored = explored
             if len(path) >= 2:
-                self.enemies[index] = path[1]   # step 1 = the first step of the path
+                self.enemies[index] = path[1]   # path[0] is where it stands now
         self._check_end()
 
     # -- end of the game ---------------------------------------------------
